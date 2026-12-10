@@ -1,6 +1,7 @@
 # research-ops-agent
 
-A goal-driven research and operations agent built on Claude (Opus 5.5). Give it a goal in
+A goal-driven research and operations agent built on Claude (Opus 5.5), with Gemini as a
+free-tier alternative. Give it a goal in
 plain language, such as "triage the open issues in owner/repo" or "compare 5 CRM tools for a
 10-person startup", and it plans, gathers evidence with its tools, and finishes the job.
 
@@ -31,6 +32,19 @@ opsagent run "Triage the open issues in owner/repo: categorize, set severity, la
 ```
 
 Each run prints the final report and the path to its trace and HTML view.
+
+### Free option: Gemini
+
+No Anthropic key? Get a free Gemini API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+and put it in `.env` as `GEMINI_API_KEY=...`. With no Anthropic key set, the agent uses Gemini
+automatically (or pass `--provider gemini`). The default model is `gemini-3.5-flash-lite`,
+which was on Gemini's free tier at the time of writing; free-tier limits are per minute and per
+day, and the client waits and retries when it hits one. Choose another model with `--model`.
+
+The approval gate, MCP server, tools and tracing work the same with both providers. Two
+differences: Anthropic's server-side web search and fetch aren't available with Gemini, so the
+agent gets a local `fetch_url` tool instead (no search engine; it fetches URLs it knows or finds),
+and Claude-only settings (thinking, effort, refusal fallbacks, prompt caching) are skipped.
 
 ### Offline demo (no API key)
 
@@ -80,7 +94,8 @@ from the app's own pages (custom header plus same-origin check), and at most
 The repo ships a `Dockerfile` and a Render Blueprint (`render.yaml`).
 
 1. In Render, choose **New > Blueprint** and pick this repository.
-2. Enter `ANTHROPIC_API_KEY` (and `GITHUB_TOKEN` if the agent should write to GitHub).
+2. Enter `ANTHROPIC_API_KEY`, or leave it empty and enter a free `GEMINI_API_KEY` instead (plus
+   `GITHUB_TOKEN` if the agent should write to GitHub).
    `OPSAGENT_WEB_PASSWORD` is generated for you; read it in the service's **Environment** tab.
 3. Open the service URL and sign in with any user name and that password.
 
@@ -112,7 +127,8 @@ To use a different approval channel (Slack, a web UI), implement `Approver.decid
 |---|---|---|
 | `github_list_issues`, `github_get_issue` | GitHub REST | no |
 | `github_add_labels`, `github_comment` | GitHub REST | **yes** |
-| `web_search`, `web_fetch` | Anthropic server tools | no |
+| `web_search`, `web_fetch` | Anthropic server tools (Claude only) | no |
+| `fetch_url` | local, public addresses only (when server web tools are off, e.g. Gemini) | no |
 | `read_file`, `list_files` | workspace (`./workspace`) | no |
 | `write_file` | workspace (paths cannot escape it) | **yes** |
 | `notebook__search_findings`, `notebook__compare_entities`, `notebook__list_projects` | own MCP server | no |
@@ -177,6 +193,8 @@ opsagent/
   tools/files.py      workspace file tools
   runner.py           builds tools + MCP + client for one run (shared by CLI and web)
   web.py              web UI: runs, browser approvals, live steps, traces
+  gemini_client.py    Gemini backend behind the same interface as the Claude client
+  tools/web.py        fetch_url (refuses private and loopback addresses)
   mock_client.py      scripted model for the offline demo and tests
   cli.py              `opsagent` command
 ```
@@ -200,8 +218,10 @@ the assistant turn with its thinking block unchanged.
 | Env var | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude API key (or use `ant auth login`) |
+| `GEMINI_API_KEY` | Gemini API key (free tier available); used when no Anthropic key is set |
+| `OPSAGENT_PROVIDER` | `auto` (default), `anthropic` or `gemini` |
 | `GITHUB_TOKEN` | GitHub token; needed for writes and private repositories |
-| `OPSAGENT_MODEL` | Override the model (default `claude-opus-5-5`) |
+| `OPSAGENT_MODEL` | Override the model (default `claude-opus-5-5`, or `gemini-3.5-flash-lite` for Gemini) |
 | `OPSAGENT_TRACE_DIR` | Where traces go (default `traces/`) |
 | `OPSAGENT_GITHUB_FIXTURE` | Use a local JSON file instead of GitHub (demos and tests) |
 | `OPSAGENT_WEB_PASSWORD` | Web UI password (required for `opsagent web`) |

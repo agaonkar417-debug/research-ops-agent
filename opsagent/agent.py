@@ -29,7 +29,7 @@ How to work:
 - Record each concrete fact you rely on in the research notebook (notebook__add_finding), \
 with its source, under one project slug for this goal. Use notebook__compare_entities to \
 build comparison tables from what you recorded rather than from memory.
-- Use web_search and web_fetch for anything on the public web, and cite the URLs you used.
+- Use web_search, web_fetch or fetch_url (whichever you have) for anything on the public web, and cite the URLs you used.
 - Tools whose description says WRITE need a human's approval. A human sees each call \
 and may decline it. Before a write, say in one sentence what you are about to do and why. \
 If a write is declined, do not retry the same action; adapt, or report what you would have done.

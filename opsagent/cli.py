@@ -25,12 +25,13 @@ from .viewer import render_html, summarize
 async def _run(args: argparse.Namespace) -> int:
     tracer = Tracer(args.trace_dir)
     approver = AutoApprover() if args.yes else DenyAllApprover() if args.dry_run else CLIApprover()
-    cfg = RunConfig(model=args.model, effort=args.effort, max_turns=args.max_turns,
+    cfg = RunConfig(provider=args.provider, model=args.model, effort=args.effort, max_turns=args.max_turns,
                     workspace=args.workspace, notebook=args.notebook, web_tools=not args.no_web,
                     server_fallbacks=not args.no_fallbacks, mock_script=args.mock)
     result = await run_goal(
         args.goal, cfg, approver, tracer,
-        on_start=lambda n: print(f"Run {tracer.run_id}: {n} tools, model {args.model}", file=sys.stderr))
+        on_start=lambda n: print(f"Run {tracer.run_id}: {n} tools, {cfg.provider} model {cfg.model}",
+                                 file=sys.stderr))
 
     print("\n" + result.final_text)
     html_path = render_html(result.trace_path)
@@ -69,7 +70,11 @@ def main(argv: list[str] | None = None) -> int:
 
     r = sub.add_parser("run", help="Run the agent on a goal")
     r.add_argument("goal")
-    r.add_argument("--model", default=os.environ.get("OPSAGENT_MODEL", DEFAULT_MODEL))
+    r.add_argument("--provider", default=os.environ.get("OPSAGENT_PROVIDER", "auto"),
+                   choices=["auto", "anthropic", "gemini"],
+                   help="auto: Claude if ANTHROPIC_API_KEY is set, else Gemini if GEMINI_API_KEY is set")
+    r.add_argument("--model", default=os.environ.get("OPSAGENT_MODEL"),
+                   help=f"default: {DEFAULT_MODEL} (anthropic) or gemini-3.5-flash-lite (gemini)")
     r.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--max-turns", type=int, default=40)
     r.add_argument("--workspace", default="workspace", help="Directory the file tools may write to")

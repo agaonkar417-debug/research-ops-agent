@@ -9,7 +9,9 @@ services:
     plan: free            # free instances sleep when idle and lose /data on restart; see README
     healthCheckPath: /healthz
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: ANTHROPIC_API_KEY  # Claude; leave empty to use Gemini instead
+        sync: false
+      - key: GEMINI_API_KEY     # free from Google AI Studio; used when no Anthropic key is set
         sync: false
       - key: GITHUB_TOKEN       # optional: only needed for GitHub writes and private repos
         sync: false

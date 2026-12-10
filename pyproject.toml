@@ -3,7 +3,7 @@ name = "research-ops-agent"
 version = "0.1.0"
 description = "Goal-driven research / ops agent on Claude, with its own MCP server, approval-gated writes and full tracing"
 requires-python = ">=3.10"
-dependencies = ["anthropic>=2.19,<3", "mcp>=2.3,<3", "fastapi>=0.115", "uvicorn>=0.30"]
+dependencies = ["anthropic>=2.19,<3", "mcp>=2.3,<3", "fastapi>=0.115", "uvicorn>=0.30", "google-genai>=3.9"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27"]

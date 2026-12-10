@@ -122,3 +122,11 @@ async def test_mcp_annotations_decide_writes(tmp_path):
     assert writes == {"notebook__add_finding": True, "notebook__search_findings": False,
                       "notebook__list_projects": False, "notebook__compare_entities": False,
                       "notebook__delete_finding": True}
+
+
+async def test_fetch_url_refuses_private_addresses():
+    from opsagent.tools import web_tools_local
+    fetch = web_tools_local()[0]
+    for url in ("http://127.0.0.1:8000/", "http://169.254.169.254/latest/meta-data", "file:///etc/passwd"):
+        with pytest.raises(ToolError):
+            await fetch.handler({"url": url})
