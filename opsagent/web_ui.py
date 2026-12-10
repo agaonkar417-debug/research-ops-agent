@@ -26,7 +26,7 @@ textarea{resize:vertical;min-height:92px}textarea:focus,input:focus,select:focus
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.row.end{justify-content:flex-end}
 button{font:600 15px Inter,sans-serif;min-height:42px;padding:0 18px;border-radius:10px;border:0;background:var(--brand);color:#fff;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}button.ghost{background:transparent;color:var(--brand-ink);border:1px solid var(--line)}
-button.no{background:var(--bad)}button.link{all:unset;cursor:pointer;text-decoration:underline}
+button.no{background:var(--bad)}button.all{background:var(--good,#1a7f37)}button.link{all:unset;cursor:pointer;text-decoration:underline}
 label.opt{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:14px}label.opt select{width:auto;padding:7px 10px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.chip{min-height:34px;padding:0 12px;font-weight:500;font-size:13.5px;background:var(--zone);color:var(--ink);border:1px solid var(--line);border-radius:99px}
 .muted{color:var(--mute)}.small{font-size:13px}
@@ -228,7 +228,7 @@ async function refresh() {
     document.getElementById('asks').innerHTML = r.pending.map((p) => `<div class="ask" id="ask-${esc(p.id)}"><h3>⚠ Approve <code>${esc(p.tool)}</code>?</h3>
       ${p.rationale ? `<div class="why">${esc(p.rationale)}</div>` : ''}<pre>${esc(JSON.stringify(p.args, null, 2))}</pre>
       <input type="text" id="why-${esc(p.id)}" placeholder="Reason if you decline (the agent sees it)">
-      <div class="row"><button onclick="answer('${esc(p.id)}', true)">Approve</button><button class="no" onclick="answer('${esc(p.id)}', false)">Decline</button></div></div>`).join('');
+      <div class="row"><button onclick="answer('${esc(p.id)}', true)">Approve</button><button class="all" title="Approve this call and every later ${esc(p.tool)} call in this run" onclick="answer('${esc(p.id)}', true, true)">Approve all ${esc(p.tool)} this run</button><button class="no" onclick="answer('${esc(p.id)}', false)">Decline</button></div></div>`).join('');
     if (r.pending.length) document.getElementById('asks').scrollIntoView({behavior: 'smooth', block: 'center'});
   }
   document.getElementById('steps').innerHTML = r.steps.length ? r.steps.map(stepHTML).join('') : '<li class="empty">Waiting for the first step…</li>';
@@ -238,11 +238,11 @@ async function refresh() {
   if (final) document.getElementById('final').innerHTML = md(final);
   clearTimeout(timer); if (!['done', 'error'].includes(r.status)) timer = setTimeout(refresh, 1500);
 }
-async function answer(id, ok) {
+async function answer(id, ok, always = false) {
   const card = document.getElementById('ask-' + id); if (!card) return;
   card.querySelectorAll('button').forEach((b) => b.disabled = true);
   const reason = (document.getElementById('why-' + id) || {}).value || '';
-  const r = await post('/api/runs/' + RUN + '/approvals/' + id, {approved: ok, reason});
+  const r = await post('/api/runs/' + RUN + '/approvals/' + id, {approved: ok, reason, always});
   if (r.ok || r.detail) card.remove();
   shown = null; refresh();
 }
