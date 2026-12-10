@@ -1,0 +1,14 @@
+{
+  "acme/widgets": [
+    {"number": 101, "title": "App crashes when exporting a widget with an emoji in its name", "state": "open", "labels": [], "user": "dana-k", "created_at": "2026-12-01T09:12:00Z",
+     "body": "Steps: create widget named 'Sales 🚀', click Export > CSV. App closes. Stack trace shows UnicodeEncodeError in export/csv_writer.py line 88. Happens on 3.4.1, not 3.3.x.", "comments": []},
+    {"number": 102, "title": "Add dark mode", "state": "open", "labels": [], "user": "mlopez", "created_at": "2026-12-02T14:40:00Z",
+     "body": "Would love a dark theme for the dashboard. Many of us work late.", "comments": [{"author": "jt", "body": "+1"}]},
+    {"number": 103, "title": "Docs: install instructions mention Python 3.8, which is no longer supported", "state": "open", "labels": [], "user": "ravi", "created_at": "2026-12-03T08:01:00Z",
+     "body": "README says 'requires Python 3.8+' but setup.cfg has python_requires >=3.10.", "comments": []},
+    {"number": 104, "title": "Export crashes with non-ASCII widget names", "state": "open", "labels": [], "user": "s-ng", "created_at": "2026-12-05T17:20:00Z",
+     "body": "Exporting 'Café metrics' to CSV crashes since the last update. UnicodeEncodeError.", "comments": []},
+    {"number": 105, "title": "Login token leaks in debug log", "state": "open", "labels": [], "user": "sec-team", "created_at": "2026-12-06T11:45:00Z",
+     "body": "With LOG_LEVEL=debug, auth/session.py logs the full bearer token on refresh. Anyone with log access can reuse it.", "comments": []}
+  ]
+}

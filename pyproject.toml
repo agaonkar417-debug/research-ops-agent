@@ -1,0 +1,23 @@
+[project]
+name = "research-ops-agent"
+version = "0.1.0"
+description = "Goal-driven research / ops agent on Claude, with its own MCP server, approval-gated writes and full tracing"
+requires-python = ">=3.10"
+dependencies = ["anthropic>=2.19,<3", "mcp>=2.3,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+opsagent = "opsagent.cli:main"
+notebook-mcp = "opsagent.mcp_server.notebook_server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["opsagent*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

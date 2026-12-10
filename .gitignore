@@ -1,0 +1,7 @@
+__pycache__/
+*.egg-info/
+.venv/
+notebook.db
+workspace/
+traces/
+.env

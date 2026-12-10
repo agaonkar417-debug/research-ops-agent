@@ -1,0 +1,50 @@
+{
+  "description": "Scripted model turns for the offline triage demo. The agent loop, approval gate, MCP server, GitHub fixture backend, file tools and tracer all run for real; only the model's choices are canned.",
+  "turns": [
+    [
+      {"thinking": "Plan: list the open issues, read the ambiguous ones, record a category/severity finding per issue in the notebook, then label, comment on the duplicate, and write a triage report."},
+      {"text": "Plan: 1) list open issues in acme/widgets, 2) classify each and record it in the notebook, 3) apply labels and flag duplicates (needs your approval), 4) write a triage report."},
+      {"tool": "github_list_issues", "input": {"repo": "acme/widgets", "state": "open"}}
+    ],
+    [
+      {"text": "#101 and #104 look like the same export bug, and #105 looks security sensitive. Reading those three in full."},
+      {"tool": "github_get_issue", "input": {"repo": "acme/widgets", "number": 101}},
+      {"tool": "github_get_issue", "input": {"repo": "acme/widgets", "number": 104}},
+      {"tool": "github_get_issue", "input": {"repo": "acme/widgets", "number": 105}}
+    ],
+    [
+      {"text": "Recording one category and severity finding per issue in the notebook."},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#101", "attribute": "category", "value": "bug", "source": "acme/widgets#101", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#101", "attribute": "severity", "value": "high: crash + data export blocked, regression in 3.4.1", "source": "acme/widgets#101", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#102", "attribute": "category", "value": "feature request", "source": "acme/widgets#102", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#102", "attribute": "severity", "value": "low", "source": "acme/widgets#102", "confidence": "medium"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#103", "attribute": "category", "value": "docs", "source": "acme/widgets#103", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#103", "attribute": "severity", "value": "low", "source": "acme/widgets#103", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#104", "attribute": "category", "value": "bug (duplicate of #101)", "source": "acme/widgets#104", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#104", "attribute": "severity", "value": "high (same root cause as #101)", "source": "acme/widgets#104", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#105", "attribute": "category", "value": "security", "source": "acme/widgets#105", "confidence": "high"}},
+      {"tool": "notebook__add_finding", "input": {"project": "widgets-triage", "entity": "#105", "attribute": "severity", "value": "critical: credential exposure in logs", "source": "acme/widgets#105", "confidence": "high"}}
+    ],
+    [
+      {"text": "Applying labels to all five issues and marking #104 as a duplicate of #101."},
+      {"tool": "github_add_labels", "input": {"repo": "acme/widgets", "number": 101, "labels": ["bug", "priority:high", "area:export"]}},
+      {"tool": "github_add_labels", "input": {"repo": "acme/widgets", "number": 102, "labels": ["enhancement"]}},
+      {"tool": "github_add_labels", "input": {"repo": "acme/widgets", "number": 103, "labels": ["documentation", "good first issue"]}},
+      {"tool": "github_add_labels", "input": {"repo": "acme/widgets", "number": 104, "labels": ["bug", "duplicate"]}},
+      {"tool": "github_add_labels", "input": {"repo": "acme/widgets", "number": 105, "labels": ["security", "priority:critical"]}},
+      {"tool": "github_comment", "input": {"repo": "acme/widgets", "number": 104, "body": "Thanks for the report! This looks like the same UnicodeEncodeError in the CSV exporter as #101, so I'm marking it as a duplicate. Please follow #101 for the fix."}},
+      {"tool": "github_comment", "input": {"repo": "acme/widgets", "number": 105, "body": "Confirmed: `auth/session.py` logs the bearer token at debug level. Suggested fix: redact the Authorization value before logging, and rotate any tokens from environments that ran with LOG_LEVEL=debug."}}
+    ],
+    [
+      {"text": "The comment on #105 was declined, so I'll leave security details off the public issue and put them only in the report. Building the summary table from the notebook."},
+      {"tool": "notebook__compare_entities", "input": {"project": "widgets-triage", "attributes": ["category", "severity"]}}
+    ],
+    [
+      {"text": "Writing the triage report to the workspace."},
+      {"tool": "write_file", "input": {"path": "triage-acme-widgets.md", "content": "# Triage: acme/widgets (5 open issues)\n\n| issue | category | severity | action |\n|---|---|---|---|\n| #105 Login token leaks in debug log | security | critical | labeled security, priority:critical. Fix: redact Authorization before logging; rotate tokens from debug environments. Kept off the public thread. |\n| #101 Export crash with emoji name | bug | high | labeled bug, priority:high, area:export. Regression in 3.4.1 (UnicodeEncodeError, export/csv_writer.py:88). |\n| #104 Export crash with non-ASCII name | bug | high | duplicate of #101; labeled and commented. |\n| #103 Docs say Python 3.8 | docs | low | labeled documentation, good first issue. |\n| #102 Dark mode | feature | low | labeled enhancement. |\n\nSuggested order: #105, then #101 (closes #104), then #103.\n"}}
+    ],
+    [
+      {"text": "## Triage done: acme/widgets (5 open issues)\n\n**Priority order:** #105 (critical, security) → #101 (high, export regression; #104 is its duplicate) → #103 (docs) → #102 (feature).\n\n**Changes made (approved):** labels on all 5 issues; duplicate comment on #104; report written to `workspace/triage-acme-widgets.md`.\n\n**Declined:** the public comment on #105. I kept the fix details (redact the Authorization header in `auth/session.py`, rotate exposed tokens) in the report only.\n\nSources: acme/widgets #101 to #105. Findings are in notebook project `widgets-triage`."}
+    ]
+  ]
+}
