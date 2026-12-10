@@ -106,6 +106,16 @@ reports) is wiped on restart. For lasting traces, switch to a paid plan and unco
 `disk` block in `render.yaml`. Any Docker host works the same way: run the image with
 `ANTHROPIC_API_KEY`, `OPSAGENT_WEB_PASSWORD` and a volume on `/data`.
 
+## Free hosted version: a Claude artifact
+
+`examples/claude-artifact.html` is the same agent as a single page that runs inside Claude
+(published as a private claude.ai artifact). It needs no server and no API key: it uses the
+signed-in viewer's own Claude for every model call, their Gmail and Google Drive connectors as
+tools, and the artifact's database for the findings notebook and for traces. Writes (notebook
+saves, Gmail drafts, saved reports) stop for Approve or Decline in the page; every model call,
+tool call and approval is saved as a span and can be reopened from the run history. It has no
+web access, so facts from the model's own knowledge are recorded with `source: model knowledge`.
+
 ## Approval
 
 | Mode | Flag | Writes |

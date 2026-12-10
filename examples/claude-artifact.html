@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research ops agent</title>
+<meta name="claude:search" content="A goal-driven research and operations agent console. Type a goal, and Claude plans, uses tools such as a findings notebook, Drive and Gmail search, and asks for approval before any write. Every model call, tool call and approval is traced and saved, with a timeline view of past runs. Resembles an engineering datasheet or flight log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: exact, calm, operational; an instrument, not a poster.
+   IDEA: an engineering datasheet / flight log: every step of the agent is a numbered log line.
+   PICTURE: the live run log itself, large, with approval cards that stop the line.
+   COLOUR and TYPE: cobalt title strip, white, black, pale #eef2ff zones; night #0a0d18. Space Grotesk + Inter.
+   LAYOUT: title strip, goal composer, then a two-column grid: run log (wide) and run history (narrow). */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#5a6070,#98a0b8);
+--zone:light-dark(#eef2ff,#121833);--line:light-dark(#d5dcf3,#26305a);--cobalt:#1240e0;--cob-ink:light-dark(#1240e0,#7d9bff);
+--ok:light-dark(#0b7a43,#4fd18b);--bad:light-dark(#b42318,#ff7a70);--warn:light-dark(#9a5b00,#ffb547);--warnbg:light-dark(#fff6e5,#2a2110)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;margin:0}
+.strip{background:var(--cobalt);color:#fff;padding:18px max(5vw,16px)}
+.strip h1{font-size:clamp(26px,4vw,38px);line-height:1.05;text-wrap:balance}
+.strip p{margin:4px 0 0;opacity:.85;max-width:70ch}
+.band{padding:20px max(5vw,16px)}
+.composer{background:var(--zone);border-bottom:1px solid var(--line)}
+textarea,input[type=text]{width:100%;font:16px/1.5 Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+textarea:focus,input:focus,button:focus-visible,select:focus{outline:2px solid var(--cobalt);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px}
+.row label{display:flex;gap:6px;align-items:center;color:var(--mute);font-size:14px}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:6px;border:0;background:var(--cobalt);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--cob-ink);border:1px solid var(--line)}
+button.no{background:var(--bad)}button:disabled{opacity:.5;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chips button{min-height:36px;font-weight:500;font-size:14px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.status{display:flex;flex-wrap:wrap;gap:18px;font-size:14px;color:var(--mute);margin:6px 0 14px}
+.status b{color:var(--ink);font-variant-numeric:tabular-nums}
+.log{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
+.log>li{display:grid;grid-template-columns:44px 92px minmax(0,1fr) 70px;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start}
+.n{font:600 13px "Space Grotesk",sans-serif;color:var(--mute);font-variant-numeric:tabular-nums}
+.k{font:600 12px Inter,sans-serif;padding:2px 6px;border-radius:4px;text-align:center;background:var(--zone);color:var(--cob-ink)}
+.k.tool{color:var(--ok)}.k.write{color:var(--warn)}.k.err{color:var(--bad)}
+.d{font:13px "Space Grotesk",sans-serif;color:var(--mute);text-align:right;white-space:nowrap}
+.body p{margin:0}.body .sub{color:var(--mute);font-size:14px}
+details summary{cursor:pointer;color:var(--cob-ink);font-size:14px}
+pre{background:var(--zone);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:12.5px/1.45 ui-monospace,Menlo,monospace;overflow-x:auto;max-height:300px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+.ask{grid-column:1/-1;background:var(--warnbg);border:2px solid var(--warn);border-radius:8px;padding:14px}
+.ask h3{font-size:17px}.ask .why{color:var(--mute);margin:4px 0}
+.final{border:2px solid var(--ink);border-radius:8px;padding:16px 18px;margin-top:18px}
+.final h2{font-size:20px;margin-bottom:8px}.md table{border-collapse:collapse;width:100%;font-size:14px}
+.md th,.md td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}.md .scroll{overflow-x:auto}
+.md h3,.md h4{font-size:17px;margin:14px 0 6px}.md ul{padding-left:20px}
+aside h2{font-size:17px;margin-bottom:8px}
+.hist{list-style:none;padding:0;margin:0}.hist li{border-bottom:1px solid var(--line)}
+.hist button{all:unset;cursor:pointer;display:block;padding:10px 0;width:100%;min-height:44px}
+.hist .g{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist .m{font-size:13px;color:var(--mute)}.hist button:focus-visible{outline:2px solid var(--cobalt)}
+.tools{font-size:14px;color:var(--mute);margin-top:24px}.tools li{margin:2px 0}
+.empty{color:var(--mute);padding:24px 0}.note{font-size:13px;color:var(--mute)}
+.pill{font-size:12px;padding:1px 7px;border-radius:99px;border:1px solid var(--line)}
+.pill.done{color:var(--ok)}.pill.error,.pill.stopped{color:var(--bad)}.pill.running,.pill.waiting{color:var(--warn)}
+@media(max-width:600px){.log>li{grid-template-columns:34px minmax(0,1fr) 56px}.log>li .k{grid-column:2;justify-self:start}.log>li .body{grid-column:1/-1}}
+@media(prefers-reduced-motion:no-preference){.live .k{animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{50%{opacity:.45}}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <h1>Research ops agent</h1>
+  <p>Give it a goal. It plans, works through its tools, stops for your approval before any write, and keeps a full trace of every step.</p>
+</header>
+
+<section class="band composer">
+  <form id="goalForm">
+    <label for="goal" class="note">Goal</label>
+    <textarea id="goal" rows="3" required placeholder="Compare Linear, Jira, Asana, ClickUp and Shortcut for a 10-person startup"></textarea>
+    <div class="row">
+      <button id="runBtn" type="submit">Run agent</button>
+      <button id="stopBtn" class="ghost" type="button" disabled>Stop</button>
+      <label><input type="checkbox" id="dry"> Dry run (decline every write)</label>
+      <label>Depth <select id="tier"><option value="default">Standard</option><option value="complex" selected>Thorough</option><option value="quick">Quick</option></select></label>
+    </div>
+    <div class="chips" id="chips"></div>
+  </form>
+</section>
+
+<main class="band grid">
+  <section>
+    <h2 id="runTitle">No run yet</h2>
+    <div class="status" id="status"></div>
+    <ol class="log" id="log"><li class="empty" style="display:block">Start a run, or open a past run on the right to see its trace.</li></ol>
+    <div id="final"></div>
+  </section>
+  <aside>
+    <h2>Runs</h2>
+    <ul class="hist" id="hist"><li class="note" style="padding:10px 0">Loading saved runs…</li></ul>
+    <div class="tools">
+      <h2>Tools</h2>
+      <ul id="toolList"></ul>
+      <p class="note">Writes are marked. Reads run without asking. Traces and the notebook are saved privately to you in this page's database. The agent has no web access, so facts from its own knowledge are marked as such.</p>
+    </div>
+  </aside>
+</main>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s); return s && s.length > n ? s.slice(0, n) + `… [${s.length - n} more chars]` : (s ?? ""); };
+const now = () => new Date().toISOString();
+const MAX_STEPS = 24;
+
+const EXAMPLES = [
+  "Compare Linear, Jira, Asana, ClickUp and Shortcut for a 10-person startup: price per user, free tier, GitHub integration, one standout strength. Save a report.",
+  "Find my unread emails from the last 3 days that need a reply, summarize them, and draft replies for the two most urgent.",
+  "Search my Drive for documents about our roadmap and list the open decisions in each.",
+];
+$("chips").innerHTML = EXAMPLES.map((e, i) => `<button type="button" data-i="${i}">${esc(e.split(":")[0].split(",")[0])}</button>`).join("");
+$("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) $("goal").value = EXAMPLES[+b.dataset.i]; };
+
+// ---------- capabilities ----------
+let db = null, uid = null, mcp = null, sample = null;
+const ready = (async () => {
+  const [d, u, m, s] = await Promise.all(["db", "user", "mcp", "sample"].map((n) => claude.use(n).catch(() => null)));
+  db = d; mcp = m; sample = s;
+  if (u) { try { uid = await u.id(); } catch { uid = null; } }
+})();
+const base = () => `data/users/${uid}`;
+
+// ---------- notebook + reports (db) ----------
+async function nbAll(project) {
+  const snap = await db.collection(`${base()}/notebook/findings`).where("project", "==", project).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.created.localeCompare(b.created));
+}
+const TOOLS = [
+  { name: "notebook_add_finding", write: true, src: "Notebook (database)",
+    desc: "Record one fact: value of one attribute of one entity, with its source.",
+    schema: '{"project":"slug","entity":"string","attribute":"string","value":"string","source":"URL, file, email or \\"model knowledge\\"","confidence":"low|medium|high"}',
+    run: async (a) => {
+      if (!a.project || !a.entity || !a.attribute || a.value == null) throw new Error("project, entity, attribute and value are required");
+      const id = "f" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      await db.collection(`${base()}/notebook/findings`).doc(id).set({ project: String(a.project), entity: String(a.entity),
+        attribute: String(a.attribute), value: String(a.value), source: String(a.source || ""), confidence: String(a.confidence || "medium"), created: now() });
+      return { id, status: "saved" };
+    } },
+  { name: "notebook_search", write: false, src: "Notebook (database)",
+    desc: "List findings in a project, optionally filtered by a substring.",
+    schema: '{"project":"slug","query":"optional text"}',
+    run: async (a) => { const q = String(a.query || "").toLowerCase();
+      return (await nbAll(String(a.project))).filter((f) => !q || `${f.entity} ${f.attribute} ${f.value}`.toLowerCase().includes(q))
+        .map(({ entity, attribute, value, source, confidence }) => ({ entity, attribute, value, source, confidence })); } },
+  { name: "notebook_compare", write: false, src: "Notebook (database)",
+    desc: "Build a Markdown comparison table (entity x attribute) from a project's findings.",
+    schema: '{"project":"slug","attributes":["optional column order"]}',
+    run: async (a) => { const rows = await nbAll(String(a.project)); if (!rows.length) return "No findings in that project.";
+      const ents = [...new Set(rows.map((r) => r.entity))], attrs = a.attributes?.length ? a.attributes : [...new Set(rows.map((r) => r.attribute))];
+      const cell = {}; rows.forEach((r) => cell[r.entity + "\u0000" + r.attribute] = r.value.replace(/\|/g, "/").replace(/\n/g, " "));
+      return ["| entity | " + attrs.join(" | ") + " |", "|---".repeat(attrs.length + 1) + "|",
+        ...ents.map((e) => `| ${e} | ` + attrs.map((t) => cell[e + "\u0000" + t] ?? "?").join(" | ") + " |")].join("\n"); } },
+  { name: "drive_search", write: false, src: "Google Drive", server: "Google Drive", tool: "search_files",
+    desc: "Search Google Drive. query uses Drive syntax, e.g. fullText contains 'roadmap'.",
+    schema: '{"query":"Drive query","pageSize":10}' },
+  { name: "drive_read", write: false, src: "Google Drive", server: "Google Drive", tool: "read_file_content",
+    desc: "Read a Drive file's text by fileId (from drive_search).", schema: '{"fileId":"id"}' },
+  { name: "gmail_search", write: false, src: "Gmail", server: "Gmail", tool: "search_threads",
+    desc: "Search Gmail threads with Gmail syntax, e.g. is:unread newer_than:3d. Returns previews; read a thread before relying on it.",
+    schema: '{"query":"Gmail query","pageSize":10}' },
+  { name: "gmail_read_thread", write: false, src: "Gmail", server: "Gmail", tool: "get_thread",
+    desc: "Read a whole Gmail thread by threadId. Copy addresses only from here.", schema: '{"threadId":"id"}' },
+  { name: "gmail_create_draft", write: true, src: "Gmail", server: "Gmail", tool: "create_draft",
+    desc: "Create a Gmail DRAFT (never sends). Plain-text body. Use replyToMessageId to reply.",
+    schema: '{"to":["address from a read thread"],"subject":"text","body":"plain text","replyToMessageId":"optional message id"}' },
+  { name: "save_report", write: true, src: "Reports (database)",
+    desc: "Save the final Markdown report so it appears with this run.", schema: '{"title":"text","markdown":"report body"}',
+    run: async (a, ctx) => { ctx.report = { title: String(a.title || "Report"), markdown: String(a.markdown || "") };
+      await saveRun({ report: ctx.report }); return { status: "saved" }; } },
+];
+const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+$("toolList").innerHTML = TOOLS.map((t) => `<li>${t.write ? "✎ " : ""}<b>${esc(t.name)}</b> · ${esc(t.src)}</li>`).join("");
+
+async function runTool(t, input, ctx) {
+  if (t.run) return t.run(input, ctx);
+  if (!mcp) throw new Error(`${t.src} is not connected for this page`);
+  const r = await mcp.callTool(t.server, t.tool, input);
+  return r && "payload" in r ? r.payload : r;
+}
+
+// ---------- tracing (db) ----------
+let cur = null; // current run context
+let writeChain = Promise.resolve();
+function saveRun(patch) {
+  if (!cur) return Promise.resolve();
+  Object.assign(cur.doc, patch);
+  const doc = { ...cur.doc }, id = cur.id;
+  writeChain = writeChain.then(() => db?.collection(`${base()}/runs/list`).doc(id).set(doc)).catch((e) => console.warn("run save", e));
+  return writeChain;
+}
+async function span(kind, name, attrs, fn) {
+  const s = { id: String(++cur.seq).padStart(3, "0"), kind, name, step: cur.step, start: now(), ...attrs };
+  const t0 = performance.now();
+  const li = addLog(s);
+  try { const out = await fn(s); s.status ??= "ok"; return out; }
+  catch (e) { s.status = "error"; s.error = String(e?.message || e); throw e; }
+  finally {
+    s.end = now(); s.duration_ms = Math.round(performance.now() - t0);
+    cur.spans.push(s); paintLog(li, s); paintStatus();
+    if (db) db.collection(`${base()}/runs/list/${cur.id}/spans`).doc(s.id).set(JSON.parse(JSON.stringify(s))).catch((e) => console.warn("span save", e));
+  }
+}
+
+// ---------- agent loop ----------
+function prompt(goal, history) {
+  const tools = TOOLS.map((t) => `- ${t.name}${t.write ? " [WRITE: a human approves each call]" : ""}: ${t.desc} Input: ${t.schema}`).join("\n");
+  const hist = history.map((h, i) => `Step ${i + 1}\nThought: ${h.thought}\nAction: ${h.tool} ${JSON.stringify(h.input)}\nResult: ${clip(h.result, 3500)}`).join("\n\n");
+  return `You are a research and operations agent. You pursue the user's goal step by step with tools, one tool call per step.
+
+Tools:
+${tools}
+
+Rules:
+- Gather information with read tools before any write. Do only writes the goal asks for.
+- Record each concrete fact you rely on with notebook_add_finding (one project slug per goal), then build tables with notebook_compare rather than from memory.
+- You have no web access. For facts from your own knowledge use source "model knowledge", say they may be out of date, and never invent URLs.
+- A WRITE may be declined. If so, do not retry it unchanged; adapt or report what you would have done.
+- Never send email; gmail_create_draft only makes drafts. Copy addresses only from gmail_read_thread results.
+- Finish with a concise Markdown report: what you found, what you changed, what was declined, sources. Save it with save_report before finishing when the goal asks for a report.
+- Today is ${new Date().toDateString()}.
+
+Reply with ONE JSON object and nothing else, either
+{"thought": "one or two sentences: what you learned and what you do next", "action": {"tool": "<tool name>", "input": {...}}}
+or, when the goal is done,
+{"thought": "...", "final": "<Markdown final report>"}
+
+Goal: ${goal}
+
+${hist ? "History so far:\n\n" + hist : "No steps taken yet."}`;
+}
+function parseJSON(text) {
+  const t = String(text).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  try { return JSON.parse(t); } catch {}
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+  throw new Error("model did not return JSON");
+}
+
+async function approve(t, input, thought) {
+  if ($("dry").checked) return { approved: false, reason: "dry run: writes are disabled", by: "policy" };
+  if (cur.always.has(t.name)) return { approved: true, reason: "allowed for this run", by: "you (standing)" };
+  return new Promise((resolve) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="ask"><h3>Approve ${esc(t.name)}?</h3><p class="why">${esc(thought)}</p>
+      <pre>${esc(JSON.stringify(input, null, 2))}</pre>
+      <input type="text" placeholder="Reason if declining (the agent sees it)" aria-label="Reason">
+      <div class="row"><button data-a="y">Approve</button><button class="no" data-a="n">Decline</button>
+      <label><input type="checkbox"> Allow all ${esc(t.name)} calls in this run</label></div></div>`;
+    $("log").append(li); li.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    cur.pending = (ok, why) => { li.remove(); cur.pending = null; resolve({ approved: ok, reason: why, by: "you" }); };
+    li.onclick = (e) => { const b = e.target.closest("button"); if (!b) return;
+      const ok = b.dataset.a === "y";
+      if (ok && li.querySelector("input[type=checkbox]").checked) cur.always.add(t.name);
+      cur.pending(ok, ok ? "" : (li.querySelector("input[type=text]").value.trim() || "declined")); };
+    setStatus("waiting");
+  });
+}
+
+async function run(goal) {
+  await ready;
+  if (!sample) { alertBox("This page can't reach Claude here. Open it on claude.ai while signed in."); return; }
+  const id = "run-" + new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14) + "-" + Math.random().toString(36).slice(2, 6);
+  cur = { id, seq: 0, step: 0, spans: [], always: new Set(), stop: false, history: [], usage: { model_calls: 0 },
+    doc: { goal, status: "running", started: now(), dry: $("dry").checked, tier: $("tier").value } };
+  $("log").innerHTML = ""; $("final").innerHTML = ""; $("runTitle").textContent = goal;
+  $("runBtn").disabled = true; $("stopBtn").disabled = false;
+  await saveRun({}); paintStatus(); loadHistory();
+  let final = null, status = "done";
+  try {
+    for (cur.step = 1; cur.step <= MAX_STEPS && !cur.stop; cur.step++) {
+      const p = prompt(goal, cur.history);
+      const reply = await span("model_call", `Claude · step ${cur.step}`, { input: clip(p, 30000), input_chars: p.length }, async (s) => {
+        const r = await sample(p, { modelTier: $("tier").value, cache: false });
+        s.output = r.text; s.truncated = !!r.truncated; if (r.modelApplied) s.model = r.modelApplied;
+        cur.usage.model_calls++;
+        const j = parseJSON(r.text); s.thought = j.thought || ""; return j;
+      }).catch((e) => ({ error: e }));
+      if (reply.error) {
+        if (reply.error.code === "not_granted" || reply.error.code === "rate_limited") throw reply.error;
+        cur.history.push({ thought: "(my last reply was not valid JSON)", tool: "none", input: {}, result: "Reply with exactly one JSON object as specified." });
+        continue;
+      }
+      if (reply.final != null) { final = String(reply.final); break; }
+      const name = reply.action?.tool, input = reply.action?.input || {};
+      const t = byName[name];
+      let result;
+      await span("tool_call", name || "unknown", { input, write: !!t?.write, source: t?.src || "?", thought: reply.thought || "" }, async (s) => {
+        if (!t) { s.status = "error"; result = `Unknown tool ${name}. Use one of: ${TOOLS.map((x) => x.name).join(", ")}`; s.output = result; return; }
+        if (t.write) {
+          const d = await span("approval", `approve ${name}`, { input }, async (a) => { const r = await approve(t, input, reply.thought || ""); Object.assign(a, r, { status: r.approved ? "approved" : "declined" }); return r; });
+          setStatus("running");
+          s.approved = d.approved;
+          if (!d.approved) { s.status = "declined"; result = `DECLINED by ${d.by}: ${d.reason}. Not performed; do not retry unchanged.`; s.output = result; return; }
+        }
+        try { const out = await runTool(t, input, cur); result = typeof out === "string" ? out : JSON.stringify(out); s.output = clip(result, 20000); }
+        catch (e) { s.status = "error"; result = `Error: ${e?.message || e}`; s.output = result; }
+      });
+      cur.history.push({ thought: reply.thought || "", tool: name, input, result });
+    }
+    if (cur.stop) status = "stopped";
+    else if (final == null) { status = "stopped"; final = `Stopped after ${MAX_STEPS} steps without finishing.`; }
+  } catch (e) { status = "error"; final = `Run failed: ${e?.message || e}`; }
+  await saveRun({ status, final, ended: now(), steps: cur.step, counts: counts(cur.spans) });
+  showFinal(final, cur.doc.report); setStatus(status);
+  $("runBtn").disabled = false; $("stopBtn").disabled = true; loadHistory();
+}
+$("goalForm").onsubmit = (e) => { e.preventDefault(); const g = $("goal").value.trim(); if (g) run(g); };
+$("stopBtn").onclick = () => { if (!cur) return; cur.stop = true; cur.pending?.(false, "run stopped by you"); };
+
+// ---------- rendering ----------
+function counts(spans) {
+  const c = { model_calls: 0, tool_calls: 0, approved: 0, declined: 0, errors: 0 };
+  spans.forEach((s) => { if (s.kind === "model_call") c.model_calls++; if (s.kind === "tool_call") c.tool_calls++;
+    if (s.kind === "approval") s.approved ? c.approved++ : c.declined++; if (s.status === "error") c.errors++; });
+  return c;
+}
+function setStatus(st) { if (cur) cur.doc.status = st; paintStatus(); }
+function paintStatus() {
+  if (!cur) return; const c = counts(cur.spans);
+  $("status").innerHTML = `<span class="pill ${esc(cur.doc.status)}">${esc(cur.doc.status)}</span><span>Model calls <b>${c.model_calls}</b></span><span>Tool calls <b>${c.tool_calls}</b></span><span>Approved <b>${c.approved}</b></span><span>Declined <b>${c.declined}</b></span>${c.errors ? `<span>Errors <b>${c.errors}</b></span>` : ""}`;
+}
+function addLog(s) { const li = document.createElement("li"); li.className = "live"; paintLog(li, s); $("log").append(li); return li; }
+function paintLog(li, s) {
+  const kind = s.kind === "model_call" ? ["LLM", ""] : s.kind === "approval" ? ["ASK", "write"] : [s.write ? "WRITE" : "TOOL", s.write ? "write" : "tool"];
+  const bad = s.status === "error" || s.status === "declined";
+  const head = s.kind === "model_call" ? `<p>${esc(s.thought || (s.end ? "(no thought)" : "Thinking…"))}</p>`
+    : s.kind === "approval" ? `<p>${s.end ? (s.approved ? "Approved" : "Declined" + (s.reason ? ": " + esc(s.reason) : "")) + ` <span class="sub">by ${esc(s.by || "")}</span>` : "Waiting for you…"}</p>`
+    : `<p><b>${esc(s.name)}</b> <span class="sub">${esc(s.source || "")}</span>${bad ? ` <b style="color:var(--bad)">${esc(s.status)}</b>` : ""}</p>`;
+  const io = s.kind === "model_call"
+    ? (s.end ? `<details><summary>Prompt (${(s.input_chars || 0).toLocaleString()} chars) and reply</summary><pre>${esc(clip(s.input, 6000))}</pre><pre>${esc(s.output || s.error || "")}</pre></details>` : "")
+    : s.kind === "tool_call" ? `<details><summary>Input and output</summary><pre>${esc(JSON.stringify(s.input, null, 2))}</pre>${s.end ? `<pre>${esc(clip(s.output ?? s.error ?? "", 8000))}</pre>` : ""}</details>` : "";
+  li.className = s.end ? "" : "live";
+  li.innerHTML = `<span class="n">${esc(s.id)}</span><span class="k ${kind[1]} ${bad ? "err" : ""}">${kind[0]}</span><div class="body">${head}${io}</div><span class="d">${s.end ? (s.duration_ms / 1000).toFixed(1) + " s" : "…"}</span>`;
+}
+function md(src) { // small, safe Markdown: everything escaped first
+  const lines = esc(src).split("\n"); let out = "", i = 0;
+  const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*\|/.test(l)) { const rows = []; while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+      const body = rows.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      out += `<div class="scroll"><table><thead><tr>${cells(body[0]).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.slice(1).map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`; continue; }
+    if (/^#{1,4} /.test(l)) { out += `<h3>${inline(l.replace(/^#+ /, ""))}</h3>`; i++; continue; }
+    if (/^\s*[-*] /.test(l)) { out += "<ul>"; while (i < lines.length && /^\s*[-*] /.test(lines[i])) out += `<li>${inline(lines[i++].replace(/^\s*[-*] /, ""))}</li>`; out += "</ul>"; continue; }
+    out += l.trim() ? `<p>${inline(l)}</p>` : ""; i++;
+  }
+  return out;
+}
+function showFinal(text, report) {
+  $("final").innerHTML = (text ? `<div class="final"><h2>Result</h2><div class="md">${md(text)}</div><div class="row"><button class="ghost" id="copyFinal" type="button">Copy</button></div></div>` : "")
+    + (report ? `<div class="final"><h2>${esc(report.title)}</h2><div class="md">${md(report.markdown)}</div><div class="row"><button class="ghost" id="copyRep" type="button">Copy report</button></div></div>` : "");
+  const copy = (b, t) => b && (b.onclick = () => navigator.clipboard.writeText(t).then(() => b.textContent = "Copied", () => b.textContent = "Copy failed"));
+  copy($("copyFinal"), text || ""); copy($("copyRep"), report?.markdown || "");
+}
+function alertBox(msg) { $("final").innerHTML = `<div class="final"><p>${esc(msg)}</p></div>`; }
+
+// ---------- history (saved traces) ----------
+async function loadHistory() {
+  await ready;
+  if (!db || !uid) { $("hist").innerHTML = `<li class="note" style="padding:10px 0">Saved runs need you to be signed in on claude.ai.</li>`; return; }
+  try {
+    const snap = await db.collection(`${base()}/runs/list`).orderBy("started", "desc").limit(25).get();
+    const runs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    $("hist").innerHTML = runs.length ? runs.map((r) => `<li><button data-id="${esc(r.id)}"><span class="g">${esc(r.goal)}</span>
+      <span class="m"><span class="pill ${esc(r.status)}">${esc(r.status)}</span> ${esc(new Date(r.started).toLocaleString())}${r.counts ? ` · ${r.counts.model_calls} LLM · ${r.counts.tool_calls} tools` : ""}</span></button></li>`).join("")
+      : `<li class="note" style="padding:10px 0">No saved runs yet.</li>`;
+  } catch (e) { $("hist").innerHTML = `<li class="note" style="padding:10px 0">Couldn't load runs: ${esc(e?.message || e)}</li>`; }
+}
+$("hist").onclick = async (e) => {
+  const b = e.target.closest("button[data-id]"); if (!b || (cur && cur.doc.status === "running")) return;
+  const id = b.dataset.id;
+  const [runSnap, spanSnap] = await Promise.all([db.collection(`${base()}/runs/list`).doc(id).get(), db.collection(`${base()}/runs/list/${id}/spans`).get()]);
+  const r = runSnap.data() || {}; const spans = spanSnap.docs.map((d) => d.data()).sort((a, b) => a.id.localeCompare(b.id));
+  cur = null; $("runTitle").textContent = r.goal || id; $("log").innerHTML = "";
+  spans.forEach((s) => { const li = document.createElement("li"); paintLog(li, s); $("log").append(li); });
+  const c = counts(spans);
+  $("status").innerHTML = `<span class="pill ${esc(r.status)}">${esc(r.status)}</span><span>Model calls <b>${c.model_calls}</b></span><span>Tool calls <b>${c.tool_calls}</b></span><span>Approved <b>${c.approved}</b></span><span>Declined <b>${c.declined}</b></span><span>${esc(new Date(r.started).toLocaleString())}</span>`;
+  showFinal(r.final, r.report);
+};
+loadHistory();
+}
+</script>
+</body>
+</html>
