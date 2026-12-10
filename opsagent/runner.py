@@ -47,6 +47,8 @@ def resolve(cfg: RunConfig) -> RunConfig:
         cfg.model = cfg.model or DEFAULT_GEMINI_MODEL
         cfg.web_tools = False  # Anthropic server tools; fetch_url stands in
         cfg.server_fallbacks = False
+        if cfg.max_turns == 40:  # Gemini tends to make one tool call per turn: give it more room
+            cfg.max_turns = 80
     else:
         cfg.model = cfg.model or DEFAULT_MODEL
     return cfg
