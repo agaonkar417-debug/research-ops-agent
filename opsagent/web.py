@@ -2,7 +2,8 @@
 
     OPSAGENT_WEB_PASSWORD=... opsagent web --host 0.0.0.0 --port 8000
 
-Every page needs HTTP Basic auth (any user name, the password above). The app
+Every page needs the password above: sign in on /login (a session cookie), or
+send it as HTTP Basic auth (any user name), e.g. for scripts. The app
 refuses to start without a password unless OPSAGENT_WEB_INSECURE=1, because a
 run can spend API credit and write to GitHub. State-changing requests must come
 from the app's own JavaScript (custom header + same-origin check), which blocks
@@ -17,17 +18,20 @@ OPSAGENT_MOCK_SCRIPT (scripted model for demos).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import html
 import json
 import os
 import secrets
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .approval import Decision
@@ -120,11 +124,31 @@ def create_app() -> FastAPI:
     runs: dict[str, RunState] = {}
     tasks: set[asyncio.Task] = set()
     slots = asyncio.Semaphore(max_runs)
-    basic = HTTPBasic(realm="research-ops-agent")
+    basic = HTTPBasic(realm="research-ops-agent", auto_error=False)
+    session_key = hashlib.sha256(b"opsagent-session:" + password.encode()).digest()
+    cookie = "opsagent_session"
 
-    def auth(creds: HTTPBasicCredentials = Depends(basic)) -> None:
-        if password and not secrets.compare_digest(creds.password.encode(), password.encode()):
-            raise HTTPException(401, "Wrong password", headers={"WWW-Authenticate": 'Basic realm="research-ops-agent"'})
+    def _token(expires: int) -> str:
+        return f"{expires}.{hmac.new(session_key, str(expires).encode(), hashlib.sha256).hexdigest()}"
+
+    def _cookie_ok(value: str | None) -> bool:
+        try:
+            exp, _ = (value or "").split(".", 1)
+            return int(exp) > time.time() and hmac.compare_digest(_token(int(exp)), value)
+        except ValueError:
+            return False
+
+    def _pw_ok(given: str) -> bool:
+        return secrets.compare_digest(given.encode(), password.encode())
+
+    def auth(request: Request, creds: HTTPBasicCredentials | None = Depends(basic)) -> None:
+        if not password:  # OPSAGENT_WEB_INSECURE=1
+            return
+        if _cookie_ok(request.cookies.get(cookie)) or (creds and _pw_ok(creds.password)):
+            return
+        if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+            raise HTTPException(303, headers={"Location": "/login?next=" + request.url.path})
+        raise HTTPException(401, "Not signed in")
 
     def same_origin(request: Request) -> None:
         if request.headers.get("x-opsagent") != "1":
@@ -159,6 +183,39 @@ def create_app() -> FastAPI:
     async def healthz():
         return {"ok": True}
 
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(next: str = "/"):
+        dest = next if next.startswith("/") and not next.startswith("//") else "/"
+        return _page("Sign in", f"""
+<h1>research-ops-agent</h1><p>Enter the app password (OPSAGENT_WEB_PASSWORD).</p>
+<form id="lf"><input type="password" id="pw" autocomplete="current-password" placeholder="Password" required autofocus>
+<div class="row"><button>Sign in</button><span id="msg" class="mock"></span></div></form>
+<script>
+document.getElementById('lf').onsubmit = async (e) => {{
+  e.preventDefault();
+  const r = await post('/api/login', {{password: document.getElementById('pw').value}});
+  if (r.ok) location = {json.dumps(dest)}; else document.getElementById('msg').textContent = r.detail || 'Wrong password';
+}};
+</script>""")
+
+    @app.post("/api/login", dependencies=[Depends(same_origin)])
+    async def login(request: Request):
+        body = await request.json()
+        if not password or not _pw_ok(str(body.get("password", ""))):
+            await asyncio.sleep(1.0)  # slow down guessing
+            raise HTTPException(401, "Wrong password")
+        exp = int(time.time()) + 7 * 24 * 3600
+        resp = JSONResponse({"ok": True})
+        https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        resp.set_cookie(cookie, _token(exp), max_age=7 * 24 * 3600, httponly=True, secure=https, samesite="strict")
+        return resp
+
+    @app.post("/api/logout", dependencies=[Depends(same_origin)])
+    async def logout():
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(cookie)
+        return resp
+
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(auth)])
     async def index():
         rows = "".join(
@@ -173,9 +230,11 @@ def create_app() -> FastAPI:
 <div class="row">Effort <select name="effort">{''.join(f'<option {"selected" if e == "high" else ""}>{e}</option>' for e in EFFORTS)}</select>
 <label><input type="checkbox" name="web" checked> web search</label>
 <button>Start run</button>{' <span class="mock">scripted model (demo mode)</span>' if mock else ''}</div></form>
+<p class="row"><a href="#" id="out">Sign out</a></p>
 <h2>Runs</h2><table>{rows or '<tr><td>No runs yet.</td></tr>'}</table>
 {f'<h2>Earlier traces</h2><ul>{past_rows}</ul>' if past_rows else ''}
 <script>
+document.getElementById('out').onclick = async (e) => {{ e.preventDefault(); await post('/api/logout', {{}}); location = '/login'; }};
 document.getElementById('f').onsubmit = async (e) => {{
   e.preventDefault(); const fd = new FormData(e.target);
   const r = await post('/api/runs', {{goal: fd.get('goal'), effort: fd.get('effort'), web: fd.get('web') === 'on'}});

@@ -1,7 +1,7 @@
 # Render Blueprint: one Docker web service.
 # Deploy: Render dashboard > New > Blueprint > pick this repo. Render asks for the
 # values marked sync: false. OPSAGENT_WEB_PASSWORD is generated: read it in the
-# service's Environment tab, then sign in to the app with any user name and that password.
+# service's Environment tab, then sign in to the app with that password.
 services:
   - type: web
     name: research-ops-agent

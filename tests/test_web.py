@@ -34,6 +34,19 @@ def _wait(client, run_id, cond, timeout=20):
     raise AssertionError(f"timed out; last state {r['status']}")
 
 
+def test_login_page_and_cookie(client):
+    r = client.get("/runs/x", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/runs/x"
+    assert client.get("/login").status_code == 200
+    assert client.post("/api/login", json={"password": "nope"}, headers={"X-OpsAgent": "1"}).status_code == 401
+    assert client.post("/api/login", json={"password": "pw"}).status_code == 403  # header required
+    r = client.post("/api/login", json={"password": "pw"}, headers={"X-OpsAgent": "1"})
+    assert r.status_code == 200 and "opsagent_session" in r.cookies
+    assert client.get("/", headers={"Accept": "text/html"}).status_code == 200  # cookie now set
+    client.cookies.set("opsagent_session", "9999999999.forged")
+    assert client.get("/api/runs/x").status_code == 401
+
+
 def test_auth_and_csrf(client):
     assert client.get("/healthz").status_code == 200
     assert client.get("/").status_code == 401

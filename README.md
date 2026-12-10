@@ -79,14 +79,14 @@ Open `demo-output/traces/<run_id>.html` for the interactive view.
 OPSAGENT_WEB_PASSWORD=choose-one opsagent web          # http://127.0.0.1:8000
 ```
 
-Sign in with any user name and that password. Start a run from a goal, then watch its steps
+Sign in on the login page with that password (scripts can send it as HTTP Basic auth instead). Start a run from a goal, then watch its steps
 appear live. When the agent wants to write, an approval card shows the tool, the arguments and
 the agent's reason, with Approve and Decline (plus a reason that is passed to the agent). A
 write nobody answers is declined after 30 minutes. Each run links to its full HTML trace, and
 files the agent writes are served under `/files/`.
 
 Safety: the app will not start without `OPSAGENT_WEB_PASSWORD` (set
-`OPSAGENT_WEB_INSECURE=1` only for local testing), state-changing requests are accepted only
+`OPSAGENT_WEB_INSECURE=1` only for local testing), sessions use an HttpOnly, SameSite=Strict cookie, state-changing requests are accepted only
 from the app's own pages (custom header plus same-origin check), and at most
 `OPSAGENT_MAX_RUNS` (default 2) runs execute at once. Data lives in `OPSAGENT_DATA_DIR`
 (default `./data`).
@@ -99,7 +99,7 @@ The repo ships a `Dockerfile` and a Render Blueprint (`render.yaml`).
 2. Enter `ANTHROPIC_API_KEY`, or leave it empty and enter a free `GEMINI_API_KEY` instead (plus
    `GITHUB_TOKEN` if the agent should write to GitHub).
    `OPSAGENT_WEB_PASSWORD` is generated for you; read it in the service's **Environment** tab.
-3. Open the service URL and sign in with any user name and that password.
+3. Open the service URL and sign in with that password.
 
 The Blueprint uses the free plan: the instance sleeps when idle and `/data` (traces, notebook,
 reports) is wiped on restart. For lasting traces, switch to a paid plan and uncomment the
