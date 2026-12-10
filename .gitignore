@@ -5,3 +5,4 @@ notebook.db
 workspace/
 traces/
 .env
+demo-output/
