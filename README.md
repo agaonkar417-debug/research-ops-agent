@@ -1,5 +1,7 @@
 # research-ops-agent
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/agaonkar417-debug/research-ops-agent)
+
 A goal-driven research and operations agent built on Claude (Opus 5.5), with Gemini as a
 free-tier alternative. Give it a goal in
 plain language, such as "triage the open issues in owner/repo" or "compare 5 CRM tools for a
@@ -93,7 +95,7 @@ from the app's own pages (custom header plus same-origin check), and at most
 
 The repo ships a `Dockerfile` and a Render Blueprint (`render.yaml`).
 
-1. In Render, choose **New > Blueprint** and pick this repository.
+1. Click **Deploy to Render** at the top of this README (or, in Render, choose **New > Blueprint** and pick this repository).
 2. Enter `ANTHROPIC_API_KEY`, or leave it empty and enter a free `GEMINI_API_KEY` instead (plus
    `GITHUB_TOKEN` if the agent should write to GitHub).
    `OPSAGENT_WEB_PASSWORD` is generated for you; read it in the service's **Environment** tab.
