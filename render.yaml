@@ -1,0 +1,24 @@
+# Render Blueprint: one Docker web service.
+# Deploy: Render dashboard > New > Blueprint > pick this repo. Render asks for the
+# values marked sync: false. OPSAGENT_WEB_PASSWORD is generated: read it in the
+# service's Environment tab, then sign in to the app with any user name and that password.
+services:
+  - type: web
+    name: research-ops-agent
+    runtime: docker
+    plan: free            # free instances sleep when idle and lose /data on restart; see README
+    healthCheckPath: /healthz
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN       # optional: only needed for GitHub writes and private repos
+        sync: false
+      - key: OPSAGENT_WEB_PASSWORD
+        generateValue: true
+      - key: OPSAGENT_MAX_RUNS
+        value: "2"
+    # To keep traces across restarts, switch to a paid plan and add a disk:
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1

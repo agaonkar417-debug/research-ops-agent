@@ -12,6 +12,8 @@ plain language, such as "triage the open issues in owner/repo" or "compare 5 CRM
 - **Fully traced.** Every model call, tool call (including server-side web searches) and
   approval decision is written to `traces/<run_id>.jsonl` with inputs, outputs, timing,
   token usage and request ids, and can be viewed as a terminal tree or an HTML page.
+- **CLI or web.** Approve writes in the terminal, or run the password-protected web UI
+  (deployable to Render) and approve them in the browser.
 
 ## Quick start
 
@@ -19,7 +21,8 @@ plain language, such as "triage the open issues in owner/repo" or "compare 5 CRM
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Credentials: sign in to the Claude Console with `ant auth login`, or set an API key.
+# Credentials: sign in to the Claude Console with `ant auth login`, or set an API key
+# (in the shell, or in a .env file in the directory you run from; .env is git-ignored).
 export ANTHROPIC_API_KEY=sk-ant-...
 export GITHUB_TOKEN=ghp_...          # optional for reading public repos; needed for writes
 
@@ -54,10 +57,43 @@ Model calls: 7  Tool calls: 23  Approvals: 17 approved, 1 declined
 
 Open `demo-output/traces/<run_id>.html` for the interactive view.
 
+## Web UI
+
+```bash
+OPSAGENT_WEB_PASSWORD=choose-one opsagent web          # http://127.0.0.1:8000
+```
+
+Sign in with any user name and that password. Start a run from a goal, then watch its steps
+appear live. When the agent wants to write, an approval card shows the tool, the arguments and
+the agent's reason, with Approve and Decline (plus a reason that is passed to the agent). A
+write nobody answers is declined after 30 minutes. Each run links to its full HTML trace, and
+files the agent writes are served under `/files/`.
+
+Safety: the app will not start without `OPSAGENT_WEB_PASSWORD` (set
+`OPSAGENT_WEB_INSECURE=1` only for local testing), state-changing requests are accepted only
+from the app's own pages (custom header plus same-origin check), and at most
+`OPSAGENT_MAX_RUNS` (default 2) runs execute at once. Data lives in `OPSAGENT_DATA_DIR`
+(default `./data`).
+
+## Deploy to Render
+
+The repo ships a `Dockerfile` and a Render Blueprint (`render.yaml`).
+
+1. In Render, choose **New > Blueprint** and pick this repository.
+2. Enter `ANTHROPIC_API_KEY` (and `GITHUB_TOKEN` if the agent should write to GitHub).
+   `OPSAGENT_WEB_PASSWORD` is generated for you; read it in the service's **Environment** tab.
+3. Open the service URL and sign in with any user name and that password.
+
+The Blueprint uses the free plan: the instance sleeps when idle and `/data` (traces, notebook,
+reports) is wiped on restart. For lasting traces, switch to a paid plan and uncomment the
+`disk` block in `render.yaml`. Any Docker host works the same way: run the image with
+`ANTHROPIC_API_KEY`, `OPSAGENT_WEB_PASSWORD` and a volume on `/data`.
+
 ## Approval
 
 | Mode | Flag | Writes |
 |---|---|---|
+| Web UI | `opsagent web` | Each write shows up as an approval card in the browser. |
 | Interactive (default) | | Each write shows the tool, the arguments and the agent's stated reason. Answer `y`, `n` (then an optional reason that is passed to the agent), or `a` to allow every later call of that tool in this run. |
 | Dry run | `--dry-run` | Every write is declined; the agent reports what it would have done. |
 | Auto | `--yes` | Every write is approved. Use only in a sandbox. |
@@ -139,6 +175,8 @@ opsagent/
   mcp_server/notebook_server.py   the research notebook MCP server
   tools/github.py     GitHub issues (plus a fixture backend for demos and tests)
   tools/files.py      workspace file tools
+  runner.py           builds tools + MCP + client for one run (shared by CLI and web)
+  web.py              web UI: runs, browser approvals, live steps, traces
   mock_client.py      scripted model for the offline demo and tests
   cli.py              `opsagent` command
 ```
@@ -150,7 +188,9 @@ pytest -q
 ```
 
 The tests cover the approval gate (a declined write never runs, and reads skip approval), input
-validation, workspace path confinement, MCP annotations, and trace contents. `tests/test_wire.py`
+validation, workspace path confinement, MCP annotations, and trace contents. `tests/test_web.py`
+drives a whole run through the web API, answering every approval card, and checks auth and the
+cross-site request guard. `tests/test_wire.py`
 runs the agent through the real Anthropic SDK against a local stub server to check the request
 on the wire: the beta header, fallbacks, thinking and effort settings, web tools, and replaying
 the assistant turn with its thinking block unchanged.
@@ -164,3 +204,7 @@ the assistant turn with its thinking block unchanged.
 | `OPSAGENT_MODEL` | Override the model (default `claude-opus-5-5`) |
 | `OPSAGENT_TRACE_DIR` | Where traces go (default `traces/`) |
 | `OPSAGENT_GITHUB_FIXTURE` | Use a local JSON file instead of GitHub (demos and tests) |
+| `OPSAGENT_WEB_PASSWORD` | Web UI password (required for `opsagent web`) |
+| `OPSAGENT_DATA_DIR` | Web UI data directory (default `./data`, `/data` in Docker) |
+| `OPSAGENT_MAX_RUNS` / `OPSAGENT_APPROVAL_TIMEOUT_S` | Web UI concurrency and approval timeout |
+| `OPSAGENT_MOCK_SCRIPT` | Web UI with a scripted model (demo mode, no API key) |

@@ -4,6 +4,7 @@
     opsagent run "triage the open issues in owner/repo" --dry-run
     opsagent traces                      # list runs
     opsagent trace <run_id> [--html]     # show one run
+    opsagent web                         # web UI (see opsagent/web.py)
 """
 
 from __future__ import annotations
@@ -14,33 +15,22 @@ import os
 import sys
 from pathlib import Path
 
-from .agent import DEFAULT_MODEL, Agent
+from .agent import DEFAULT_MODEL
 from .approval import AutoApprover, CLIApprover, DenyAllApprover
-from .mcp_bridge import MCPBridge, notebook_server_config
-from .tools import file_tools, github_tools
+from .runner import RunConfig, run_goal
 from .tracing import Tracer, load_trace
 from .viewer import render_html, summarize
 
 
 async def _run(args: argparse.Namespace) -> int:
     tracer = Tracer(args.trace_dir)
-    if args.mock:
-        from .mock_client import MockClient
-        client = MockClient.from_file(args.mock)
-    else:
-        from anthropic import AsyncAnthropic
-        client = AsyncAnthropic()  # API key, auth token or `ant auth login` profile
-
     approver = AutoApprover() if args.yes else DenyAllApprover() if args.dry_run else CLIApprover()
-
-    async with MCPBridge([notebook_server_config(args.notebook)]) as mcp:
-        tools = github_tools() + file_tools(args.workspace) + await mcp.tools()
-        agent = Agent(client, tools, approver, tracer, model=args.model, effort=args.effort,
-                      max_turns=args.max_turns, web_tools=not args.no_web,
-                      server_fallbacks=not args.no_fallbacks)
-        print(f"Run {tracer.run_id}: {len(tools) + (0 if args.no_web else 2)} tools, model {args.model}",
-              file=sys.stderr)
-        result = await agent.run(args.goal)
+    cfg = RunConfig(model=args.model, effort=args.effort, max_turns=args.max_turns,
+                    workspace=args.workspace, notebook=args.notebook, web_tools=not args.no_web,
+                    server_fallbacks=not args.no_fallbacks, mock_script=args.mock)
+    result = await run_goal(
+        args.goal, cfg, approver, tracer,
+        on_start=lambda n: print(f"Run {tracer.run_id}: {n} tools, model {args.model}", file=sys.stderr))
 
     print("\n" + result.final_text)
     html_path = render_html(result.trace_path)
@@ -59,7 +49,20 @@ def _find_trace(trace_dir: str, run_id: str) -> Path:
     return matches[-1]
 
 
+def load_dotenv(path: str = ".env") -> None:
+    """Load KEY=VALUE lines from ./.env into the environment (never overriding what is already set)."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
     ap = argparse.ArgumentParser(prog="opsagent", description="Goal-driven research / ops agent")
     ap.add_argument("--trace-dir", default=os.environ.get("OPSAGENT_TRACE_DIR", "traces"))
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -83,7 +86,16 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("run_id")
     t.add_argument("--html", action="store_true", help="Also write an HTML view next to the trace")
 
+    w = sub.add_parser("web", help="Serve the web UI")
+    w.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    w.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+
     args = ap.parse_args(argv)
+    if args.cmd == "web":
+        import uvicorn
+        from .web import create_app
+        uvicorn.run(create_app(), host=args.host, port=args.port)
+        return 0
     if args.cmd == "run":
         return asyncio.run(_run(args))
     if args.cmd == "traces":
