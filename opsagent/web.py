@@ -65,12 +65,13 @@ class RunState:
     trace_path: str = ""
     pending: dict[str, Pending] = field(default_factory=dict)
     decisions: list[dict] = field(default_factory=list)
+    always: set[str] = field(default_factory=set)  # tools approved for the rest of this run
 
     def public(self) -> dict:
         spans = load_trace(self.trace_path) if self.trace_path and Path(self.trace_path).exists() else []
         return {"id": self.id, "goal": self.goal, "effort": self.effort, "status": self.status,
                 "created_at": self.created_at, "final_text": self.final_text,
-                "stop_reason": self.stop_reason, "error": self.error, "decisions": self.decisions,
+                "stop_reason": self.stop_reason, "error": self.error, "decisions": self.decisions, "always": sorted(self.always),
                 "pending": [{"id": p.id, "tool": p.tool, "args": p.args, "rationale": p.rationale,
                              "asked_at": p.asked_at} for p in self.pending.values()],
                 "steps": [_step(s) for s in spans if s["kind"] in ("model_call", "tool_call")]}
@@ -108,6 +109,10 @@ class WebApprover:
         self.timeout_s = timeout_s
 
     async def decide(self, tool_name: str, args: dict, rationale: str) -> Decision:
+        if tool_name in self.run.always:
+            self.run.decisions.append({"tool": tool_name, "approved": True, "reason": "approved for all calls this run",
+                                       "by": "web user (standing)", "at": _now()})
+            return Decision(True, "approved earlier for all calls of this tool in this run", by="web user (standing)")
         p = Pending(uuid.uuid4().hex[:10], tool_name, args, rationale, _now(),
                     asyncio.get_running_loop().create_future())
         self.run.pending[p.id] = p
@@ -299,6 +304,12 @@ def create_app() -> FastAPI:
         body = await request.json()
         ok = bool(body.get("approved"))
         reason = str(body.get("reason", ""))[:1000]
+        if ok and body.get("always"):  # approve this tool for the rest of the run, including calls already waiting
+            run.always.add(p.tool)
+            for other in list(run.pending.values()):
+                if other is not p and other.tool == p.tool and not other.future.done():
+                    other.future.set_result(Decision(True, "approved for all calls of this tool in this run",
+                                                     by="web user (standing)"))
         p.future.set_result(Decision(ok, reason if reason else ("" if ok else "declined in the web UI"), by="web user"))
         return {"ok": True}
 

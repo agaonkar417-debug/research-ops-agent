@@ -43,6 +43,7 @@ def test_login_page_and_cookie(client):
     r = client.post("/api/login", json={"password": "pw"}, headers={"X-OpsAgent": "1"})
     assert r.status_code == 200 and "opsagent_session" in r.cookies
     assert client.get("/", headers={"Accept": "text/html"}).status_code == 200  # cookie now set
+    client.cookies.clear()  # replace, not add next to, the real session cookie
     client.cookies.set("opsagent_session", "9999999999.forged")
     assert client.get("/api/runs/x").status_code == 401
 
@@ -93,3 +94,21 @@ def test_refuses_to_start_without_password(monkeypatch):
     from opsagent.web import create_app
     with pytest.raises(RuntimeError):
         create_app()
+
+
+def test_approve_all_for_one_tool(client):
+    run_id = client.post("/api/runs", headers=POST, json={"goal": "Triage acme/widgets", "web": False}).json()["id"]
+    asked = []
+    while True:
+        r = _wait(client, run_id, lambda r: r["pending"] or r["status"] in ("done", "error"))
+        if r["status"] in ("done", "error"):
+            break
+        for p in r["pending"]:
+            asked.append(p["tool"])
+            res = client.post(f"/api/runs/{run_id}/approvals/{p['id']}", headers=POST,
+                              json={"approved": True, "always": p["tool"] == "notebook__add_finding"})
+            assert res.status_code == 200
+    assert r["status"] == "done", r["error"]
+    assert asked.count("notebook__add_finding") == 1  # asked once, then approved for the rest of the run
+    assert r["always"] == ["notebook__add_finding"]
+    assert sum(1 for d in r["decisions"] if d["by"] == "web user (standing)") >= 9
