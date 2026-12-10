@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import html
 import json
 import os
 import secrets
@@ -35,9 +34,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .approval import Decision
-from .runner import RunConfig, run_goal
+from .runner import RunConfig, pick_provider, run_goal
 from .tracing import Tracer, load_trace
 from .viewer import render_html
+from .web_ui import index_html, login_html, run_html
 
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
@@ -68,16 +68,36 @@ class RunState:
 
     def public(self) -> dict:
         spans = load_trace(self.trace_path) if self.trace_path and Path(self.trace_path).exists() else []
-        steps = [{"kind": s["kind"], "name": s["name"], "status": s.get("status"),
-                  "duration_ms": s.get("duration_ms"),
-                  "input": s["attrs"].get("input") if s["kind"] == "tool_call" else None}
-                 for s in spans if s["kind"] in ("model_call", "tool_call")]
         return {"id": self.id, "goal": self.goal, "effort": self.effort, "status": self.status,
                 "created_at": self.created_at, "final_text": self.final_text,
                 "stop_reason": self.stop_reason, "error": self.error, "decisions": self.decisions,
                 "pending": [{"id": p.id, "tool": p.tool, "args": p.args, "rationale": p.rationale,
                              "asked_at": p.asked_at} for p in self.pending.values()],
-                "steps": steps}
+                "steps": [_step(s) for s in spans if s["kind"] in ("model_call", "tool_call")]}
+
+
+def _clip(text: str, n: int) -> str:
+    return text if len(text) <= n else text[:n] + f"… [{len(text) - n} more chars in the full trace]"
+
+
+def _step(s: dict) -> dict:
+    """One trace span, trimmed for the live run page."""
+    a = s.get("attrs", {})
+    step = {"kind": s["kind"], "name": s["name"], "status": s.get("status"), "duration_ms": s.get("duration_ms")}
+    if s["kind"] == "model_call":
+        blocks = a.get("output") or []
+        text = next((b.get("text") for b in blocks if b.get("type") == "text" and b.get("text")), "")
+        thought = next((b.get("thinking") for b in blocks if b.get("type") == "thinking" and b.get("thinking")), "")
+        calls = [b.get("name") for b in blocks if b.get("type") in ("tool_use", "server_tool_use")]
+        step["summary"] = _clip((text or thought or "").strip(), 600)
+        if not step["summary"] and calls:
+            step["summary"] = "Calls " + ", ".join(calls)
+        return step
+    out = a.get("output")
+    step.update(input=a.get("input"), writes=bool(a.get("writes")), server_side=bool(a.get("server_side")),
+                approved=a.get("approved"),
+                output=_clip(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False), 4000) if out is not None else None)
+    return step
 
 
 class WebApprover:
@@ -119,6 +139,7 @@ def create_app() -> FastAPI:
     max_runs = int(os.environ.get("OPSAGENT_MAX_RUNS", "2"))
     approval_timeout = float(os.environ.get("OPSAGENT_APPROVAL_TIMEOUT_S", "1800"))
     mock = os.environ.get("OPSAGENT_MOCK_SCRIPT") or None
+    provider_label = _provider_label()
 
     app = FastAPI(title="research-ops-agent", docs_url=None, redoc_url=None, openapi_url=None)
     runs: dict[str, RunState] = {}
@@ -186,17 +207,7 @@ def create_app() -> FastAPI:
     @app.get("/login", response_class=HTMLResponse)
     async def login_page(next: str = "/"):
         dest = next if next.startswith("/") and not next.startswith("//") else "/"
-        return _page("Sign in", f"""
-<h1>research-ops-agent</h1><p>Enter the app password (OPSAGENT_WEB_PASSWORD).</p>
-<form id="lf"><input type="password" id="pw" autocomplete="current-password" placeholder="Password" required autofocus>
-<div class="row"><button>Sign in</button><span id="msg" class="mock"></span></div></form>
-<script>
-document.getElementById('lf').onsubmit = async (e) => {{
-  e.preventDefault();
-  const r = await post('/api/login', {{password: document.getElementById('pw').value}});
-  if (r.ok) location = {json.dumps(dest)}; else document.getElementById('msg').textContent = r.detail || 'Wrong password';
-}};
-</script>""")
+        return HTMLResponse(login_html(dest))
 
     @app.post("/api/login", dependencies=[Depends(same_origin)])
     async def login(request: Request):
@@ -218,71 +229,11 @@ document.getElementById('lf').onsubmit = async (e) => {{
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(auth)])
     async def index():
-        rows = "".join(
-            f"<tr><td><a href='/runs/{r.id}'>{html.escape(r.goal[:110])}</a></td>"
-            f"<td class='st {r.status}'>{r.status}{' (' + str(len(r.pending)) + ' to approve)' if r.pending else ''}</td>"
-            f"<td>{r.created_at[11:16]} UTC</td></tr>"
-            for r in sorted(runs.values(), key=lambda r: r.created_at, reverse=True))
-        past = sorted((p for p in (data / "traces").glob("*.jsonl") if p.stem not in runs), reverse=True)[:20]
-        past_rows = "".join(f"<li><a href='/traces/{p.stem}'>{p.stem}</a></li>" for p in past)
-        return _page("research-ops-agent", f"""
-<form id="f"><textarea name="goal" rows="3" required placeholder="A goal, e.g. Triage the open issues in owner/repo, or Compare 5 CRM tools for a 10-person startup"></textarea>
-<div class="row">Effort <select name="effort">{''.join(f'<option {"selected" if e == "high" else ""}>{e}</option>' for e in EFFORTS)}</select>
-<label><input type="checkbox" name="web" checked> web search</label>
-<button>Start run</button>{' <span class="mock">scripted model (demo mode)</span>' if mock else ''}</div></form>
-<p class="row"><a href="#" id="out">Sign out</a></p>
-<h2>Runs</h2><table>{rows or '<tr><td>No runs yet.</td></tr>'}</table>
-{f'<h2>Earlier traces</h2><ul>{past_rows}</ul>' if past_rows else ''}
-<script>
-document.getElementById('out').onclick = async (e) => {{ e.preventDefault(); await post('/api/logout', {{}}); location = '/login'; }};
-document.getElementById('f').onsubmit = async (e) => {{
-  e.preventDefault(); const fd = new FormData(e.target);
-  const r = await post('/api/runs', {{goal: fd.get('goal'), effort: fd.get('effort'), web: fd.get('web') === 'on'}});
-  if (r.id) location = '/runs/' + r.id; else alert(r.detail || 'failed');
-}};
-</script>""")
+        return HTMLResponse(index_html(bool(mock), provider_label, web_search=not provider_label.startswith("gemini")))
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse, dependencies=[Depends(auth)])
     async def run_page(run_id: str):
-        run = get_run(run_id)
-        return _page(f"Run {run.id}", f"""
-<p><a href="/">&larr; all runs</a> · <a href="/traces/{run.id}" target="_blank">full trace</a></p>
-<h1 id="goal">{html.escape(run.goal)}</h1>
-<p>Status: <b id="status"></b></p>
-<div id="pending"></div>
-<div id="final"></div>
-<h2>Steps</h2><ol id="steps"></ol>
-<script>
-let shown = '';
-async function refresh() {{
-  const r = await (await fetch('/api/runs/{run.id}')).json();
-  document.getElementById('status').textContent = r.status + (r.error ? ': ' + r.error : '');
-  const ids = r.pending.map(p => p.id).join();
-  if (ids !== shown) {{
-    shown = ids;
-    document.getElementById('pending').innerHTML = r.pending.map(p => `
-      <div class="ask"><b>Approval needed: ${{esc(p.tool)}}</b>
-      ${{p.rationale ? `<div class="why">Why: ${{esc(p.rationale)}}</div>` : ''}}
-      <pre>${{esc(JSON.stringify(p.args, null, 2))}}</pre>
-      <input id="why-${{p.id}}" placeholder="Reason if declining (sent to the agent)">
-      <button onclick="answer('${{p.id}}', true)">Approve</button>
-      <button class="no" onclick="answer('${{p.id}}', false)">Decline</button></div>`).join('');
-  }}
-  document.getElementById('final').innerHTML = r.final_text ? `<h2>Result</h2><div class="final">${{esc(r.final_text)}}</div>` : '';
-  document.getElementById('steps').innerHTML = r.steps.map(s =>
-    `<li class="${{s.kind}} ${{s.status}}">${{s.kind === 'model_call' ? 'Claude' : esc(s.name)}}
-     <span class="dur">${{s.duration_ms ? Math.round(s.duration_ms) + ' ms' : ''}}</span>
-     ${{s.status && s.status !== 'ok' ? '<b>' + s.status + '</b>' : ''}}
-     ${{s.input ? '<code>' + esc(JSON.stringify(s.input).slice(0, 160)) + '</code>' : ''}}</li>`).join('');
-  if (!['done', 'error'].includes(r.status)) setTimeout(refresh, 1500);
-}}
-async function answer(id, ok) {{
-  const reason = document.getElementById('why-' + id).value;
-  await post('/api/runs/{run.id}/approvals/' + id, {{approved: ok, reason}});
-  shown = ''; refresh();
-}}
-refresh();
-</script>""")
+        return HTMLResponse(run_html(get_run(run_id).id))
 
     @app.get("/traces/{run_id}", response_class=HTMLResponse, dependencies=[Depends(auth)])
     async def trace_page(run_id: str):
@@ -299,6 +250,22 @@ refresh();
         return FileResponse(p)
 
     # ---- JSON API ---------------------------------------------------------
+
+    @app.get("/api/runs", dependencies=[Depends(auth)])
+    async def list_runs():
+        live = [{"id": r.id, "goal": r.goal, "status": r.status, "created_at": r.created_at, "live": True}
+                for r in runs.values()]
+        past = sorted((p for p in (data / "traces").glob("*.jsonl") if p.stem not in runs), reverse=True)[:30]
+        items = live + [t for t in (_trace_summary(p) for p in past) if t]
+        return sorted(items, key=lambda r: r["created_at"], reverse=True)
+
+    @app.get("/api/files", dependencies=[Depends(auth)])
+    async def list_files():
+        if not workspace.exists():
+            return []
+        files = [p for p in workspace.rglob("*") if p.is_file()]
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return [p.relative_to(workspace).as_posix() for p in files[:100]]
 
     @app.post("/api/runs", dependencies=[Depends(auth), Depends(same_origin)])
     async def start_run(request: Request):
@@ -338,25 +305,39 @@ refresh();
     return app
 
 
-def _page(title: str, body: str) -> HTMLResponse:
-    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
-<style>
-body{{font:15px/1.5 system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#1d1d1f}}
-h1{{font-size:20px}} h2{{font-size:16px;margin-top:28px}}
-textarea,input{{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #ccc;border-radius:6px}}
-.row{{display:flex;gap:14px;align-items:center;margin-top:8px}} .row label{{display:flex;gap:4px}} .row input{{width:auto}}
-button{{font:inherit;padding:6px 14px;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer}}
-button.no{{background:#b42318}} table{{width:100%;border-collapse:collapse}} td{{padding:6px;border-bottom:1px solid #eee}}
-.st.done{{color:#1a7f37}} .st.error{{color:#b42318}} .st.waiting_approval{{color:#b35900;font-weight:600}}
-.ask{{border:2px solid #f0a020;border-radius:8px;padding:12px;margin:12px 0;background:#fffaf0}}
-.ask button{{margin-top:8px;margin-right:6px}} .why{{color:#555;margin:4px 0}}
-pre{{background:#f6f8fa;padding:8px;border-radius:6px;overflow:auto;max-height:320px;font-size:13px}}
-.final{{white-space:pre-wrap;background:#f6f8fa;border-radius:8px;padding:12px}}
-#steps li{{margin:2px 0}} #steps .model_call{{color:#6b4fbb}} #steps .declined,#steps .error{{color:#b42318}}
-.dur{{color:#888;font-size:12px}} code{{font-size:12px;color:#555}} .mock{{color:#b35900}}
-</style></head><body>{body}
-<script>
-function esc(s){{return String(s).replace(/[&<>"']/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]))}}
-async function post(url, body){{const r = await fetch(url,{{method:'POST',headers:{{'Content-Type':'application/json','X-OpsAgent':'1'}},body:JSON.stringify(body)}});return r.json()}}
-</script></body></html>""")
+def _provider_label() -> str:
+    model = os.environ.get("OPSAGENT_MODEL")
+    try:
+        provider = pick_provider(os.environ.get("OPSAGENT_PROVIDER", "auto"))
+    except Exception:
+        return model or "no API key set"
+    if provider == "gemini":
+        from .gemini_client import DEFAULT_GEMINI_MODEL
+        return model or DEFAULT_GEMINI_MODEL
+    from .agent import DEFAULT_MODEL
+    return model or DEFAULT_MODEL
+
+
+_summaries: dict[tuple[str, float], dict | None] = {}
+
+
+def _trace_summary(path: Path) -> dict | None:
+    """Goal, start time and outcome of a finished trace, from its first and last lines (cached)."""
+    key = (str(path), path.stat().st_mtime)
+    if key in _summaries:
+        return _summaries[key]
+    try:
+        with path.open("rb") as f:
+            first = json.loads(f.readline())
+            f.seek(max(0, path.stat().st_size - 262144))
+            last = json.loads(f.read().splitlines()[-1])
+    except (ValueError, IndexError, OSError):
+        return None
+    if first.get("kind") != "run":
+        return None
+    finished = last.get("kind") == "run" and last.get("event") == "end"
+    status = ("done" if last.get("status") == "ok" else "error") if finished else "stopped"
+    out = {"id": path.stem, "goal": first.get("attrs", {}).get("goal", ""), "status": status,
+           "created_at": first.get("start", ""), "live": False}
+    _summaries[key] = out
+    return out

@@ -78,6 +78,13 @@ def test_full_run_with_browser_approvals(client):
     assert client.get(f"/traces/{run_id}", headers=AUTH).text.startswith("<!DOCTYPE html>")
     assert "Triage" in client.get("/files/triage-acme-widgets.md", headers=AUTH).text
     assert client.get("/files/../notebook.db", headers=AUTH).status_code == 404
+    listed = client.get("/api/runs", headers=AUTH).json()
+    assert listed[0]["id"] == run_id and listed[0]["live"] and listed[0]["status"] == "done"
+    assert "triage-acme-widgets.md" in client.get("/api/files", headers=AUTH).json()
+    steps = r["steps"]
+    assert any(s["kind"] == "model_call" and s.get("summary") for s in steps)
+    assert any(s.get("writes") and s.get("approved") for s in steps)
+    assert all("output" in s for s in steps if s["kind"] == "tool_call")
 
 
 def test_refuses_to_start_without_password(monkeypatch):
